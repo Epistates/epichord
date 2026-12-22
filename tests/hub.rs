@@ -113,25 +113,21 @@ fn chooses_revisions() {
     }
 }
 
-/// Set the modification time of a snapshot of real files and of everything in it.
-fn touch(snapshot: &Path, age: Duration) {
-    let time = SystemTime::now() - age;
-    for entry in fs::read_dir(snapshot).unwrap() {
-        fs::File::open(entry.unwrap().path()).unwrap().set_modified(time).unwrap();
-    }
-    fs::File::open(snapshot).unwrap().set_modified(time).unwrap();
-}
-
 #[test]
 fn without_refs_the_newest_complete_snapshot_wins() {
     let cache = tempfile::tempdir().unwrap();
     let repo = cache.path().join("models--hexgrad--Kokoro-82M");
-    let older = folder(&repo.join("snapshots/aaaa"), KOKORO);
+    folder(&repo.join("snapshots/aaaa"), KOKORO);
     let newer = folder(&repo.join("snapshots/bbbb"), KOKORO);
     let newest_but_broken = repo.join("snapshots/cccc");
     write(&newest_but_broken.join("config.json"), KOKORO.as_bytes());
-    touch(&older, Duration::from_secs(3600));
-    touch(&newer, Duration::from_secs(60));
+    // Discovery uses the latest timestamp across the directory and its children.
+    // Advance one writable file per snapshot so directory handles are unnecessary on Windows.
+    let now = SystemTime::now();
+    for (snapshot, seconds) in [(&newer, 60), (&newest_but_broken, 120)] {
+        let config = fs::OpenOptions::new().write(true).open(snapshot.join("config.json")).unwrap();
+        config.set_modified(now + Duration::from_secs(seconds)).unwrap();
+    }
     let found = search(&[cache.path()]).resolve("hexgrad/Kokoro-82M").unwrap();
     assert_eq!(found.path, canonical(&newer));
     assert_eq!(found.architecture, Architecture::Kokoro);
