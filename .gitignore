@@ -1,0 +1,15 @@
+/target
+/.worktrees
+/bindings/python/target
+/bindings/python/*.so
+__pycache__/
+.strategy
+.venv
+.env
+.env.*
+.DS_Store
+/dist/
+/bindings/python/*.pyd
+/bindings/python/dist/
+*.whl
+/*.wav

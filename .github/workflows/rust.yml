@@ -1,0 +1,29 @@
+name: Rust
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all -- --check
+      - run: cargo fmt --manifest-path bindings/python/Cargo.toml -- --check
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+      - run: cargo test --locked --workspace --no-default-features
+      - run: cargo doc --locked --no-deps --no-default-features -p epichord
+        env:
+          RUSTDOCFLAGS: -D warnings
+  apple:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test Apple silicon MLX on CPU without model downloads
+        run: |
+          test "$(uname -m)" = arm64
+          cargo test --locked --workspace --no-default-features --features mlx

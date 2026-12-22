@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Build with Apple's MLX 0.33.0 while mlx-sys 0.7 still pins 0.32.2.
+# Keep build outputs and the embedded path to mlx.metallib version-specific.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ -n "${CMAKE_TOOLCHAIN_FILE:-}" && "$CMAKE_TOOLCHAIN_FILE" != "$root/scripts/mlx-0.33.cmake" ]]; then
+    echo "A custom CMAKE_TOOLCHAIN_FILE is already active. Run from a native macOS shell." >&2
+    exit 1
+fi
+export CMAKE_TOOLCHAIN_FILE="$root/scripts/mlx-0.33.cmake"
+export CARGO_TARGET_DIR="${EPICHORD_MLX_TARGET_DIR:-${CARGO_TARGET_DIR:-$root/target}/mlx-0.33.0}"
+[[ "$CARGO_TARGET_DIR" == /* ]] || export CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR"
+export MLX_RS_METAL_PATH="${EPICHORD_METAL_PATH:-$CARGO_TARGET_DIR/metal}"
+exec "$@"

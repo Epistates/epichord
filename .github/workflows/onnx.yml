@@ -1,0 +1,45 @@
+name: Linux and Windows inference
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            archive: onnxruntime-linux-x64-1.32.0.tgz
+            sha256: bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
+          - os: windows-latest
+            archive: onnxruntime-win-x64-1.32.0.zip
+            sha256: aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+    runs-on: ${{ matrix.os }}
+    env:
+      ORT_PREFER_DYNAMIC_LINK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ONNX Runtime shared library
+        shell: pwsh
+        run: |
+          $archive = '${{ matrix.archive }}'
+          Set-Location $env:RUNNER_TEMP
+          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/$archive" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '${{ matrix.sha256 }}') { throw 'Unexpected runtime digest' }
+          tar -xf $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $lib = (Resolve-Path "$([IO.Path]::GetFileNameWithoutExtension($archive))/lib").Path
+          "ORT_LIB_PATH=$lib" >> $env:GITHUB_ENV
+          if ($IsWindows) { $lib >> $env:GITHUB_PATH } else { "LD_LIBRARY_PATH=$lib" >> $env:GITHUB_ENV }
+      - name: Test CPU build without model downloads
+        run: cargo test --locked --workspace --no-default-features --features onnx
+      # CUDA registration uses the same C API. Hosted runners don't have NVIDIA hardware.
+      - name: Build CUDA library, CLI and C ABI
+        run: cargo build --locked --workspace --no-default-features --features cuda
+      - name: Check Python CUDA bindings
+        run: cargo check --locked --manifest-path bindings/python/Cargo.toml --no-default-features --features cuda
+      - name: Check optional Hub support
+        run: cargo check --locked --workspace --no-default-features --features cuda,download

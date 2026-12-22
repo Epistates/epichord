@@ -1,0 +1,27 @@
+[package]
+name = "epichord-cli"
+description = "Command-line speech recognition and synthesis with epichord"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "epichord"
+path = "src/main.rs"
+# Keep the shared rustdoc path for the library. The CLI has --help.
+doc = false
+
+[features]
+default = ["metal"]
+metal = ["epichord/metal"]
+onnx = ["epichord/onnx"]
+cuda = ["epichord/cuda"]
+mlx = ["epichord/mlx"]
+download = ["epichord/download"]
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+epichord = { version = "=0.2.0", default-features = false, path = ".." }
+serde_json = "1"

@@ -1,0 +1,27 @@
+[package]
+name = "epichord-c"
+description = "C ABI for epichord (usable from Swift, C, C++ and anything with a C FFI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "epichord"
+crate-type = ["staticlib", "cdylib"]
+# The C ABI is documented in include/epichord.h. Reserve the workspace
+# rustdoc path for the Rust library, which shares this output name.
+doc = false
+
+[features]
+default = ["metal"]
+metal = ["epichord/metal"]
+onnx = ["epichord/onnx"]
+cuda = ["epichord/cuda"]
+mlx = ["epichord/mlx"]
+download = ["epichord/download"]
+
+[dependencies]
+epichord = { version = "=0.2.0", default-features = false, path = "../.." }
+serde_json = "1"

@@ -1,0 +1,4 @@
+* text=auto
+*.f32 binary
+*.gz binary
+scripts/* text eol=lf
