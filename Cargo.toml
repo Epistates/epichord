@@ -21,7 +21,7 @@ license.workspace = true
 repository.workspace = true
 keywords = ["speech", "asr", "tts", "mlx", "metal"]
 categories = ["multimedia::audio", "science"]
-include = ["build.rs", "src/**", "tests/**", "examples/**", "kernels/**", "assets/**", "LICENSE-*", "licenses/**", "README.md", "AUDIT.md", "CHANGELOG.md"]
+include = ["/build.rs", "/src/**", "/tests/**", "/examples/**", "/kernels/**", "/assets/**", "/LICENSE-*", "/licenses/**", "/README.md", "/AUDIT.md", "/CHANGELOG.md"]
 
 [package.metadata.docs.rs]
 no-default-features = true
