@@ -74,14 +74,15 @@ fn taps(cutoff: f64, half: usize, fraction: f64, row: &mut [f32]) {
 struct Bank {
     /// Taps on each side of the centre, in input samples.
     half: usize,
-    /// `phases + 1` rows of `2 * half` taps; row `p` is for fractional delay `p / phases`.
+    /// Row `p` holds `2 * half` taps for fractional delay `p / phases`.
     rows: Vec<f32>,
 }
 
 impl Bank {
-    fn new(cutoff: f64, half: usize, phases: usize) -> Self {
+    fn new(cutoff: f64, half: usize, phases: usize, interpolate: bool) -> Self {
         let width = 2 * half;
-        let mut rows = vec![0f32; (phases + 1) * width];
+        // Only interpolation reads the upper endpoint of the last interval.
+        let mut rows = vec![0f32; (phases + usize::from(interpolate)) * width];
         for (p, row) in rows.chunks_exact_mut(width).enumerate() {
             taps(cutoff, half, p as f64 / phases as f64, row);
         }
@@ -147,17 +148,31 @@ fn convert(input: &[f32], from: u32, to: u32, count: usize) -> Vec<f32> {
     let exact = up <= MAX_PHASES as u64;
     let phases = if exact { up as usize } else { MAX_PHASES };
     // A bank only pays off when there are more outputs than rows to build.
-    let bank = (count > phases).then(|| Bank::new(cutoff, half, phases));
+    let bank = (count > phases).then(|| Bank::new(cutoff, half, phases, !exact));
     let mut scratch = vec![0f32; if bank.is_some() { 0 } else { width }];
-    let mut padded = vec![0f32; input.len() + width + 1];
-    padded[half..half + input.len()].copy_from_slice(input);
+
+    // Only windows crossing a boundary need padding. Keep the first and last
+    // filter widths together, omitting the middle of long clips.
+    let kept = input.len().min(2 * width);
+    let skipped = input.len() - kept;
+    let mut edges = vec![0f32; kept + width];
+    let split = width.min(kept);
+    edges[half..half + split].copy_from_slice(&input[..split]);
+    edges[half + split..half + kept].copy_from_slice(&input[split + skipped..]);
     let mut output = Vec::with_capacity(count);
     for j in 0..count as u128 {
         let position = j * u128::from(down);
         let base = (position / u128::from(up)) as usize;
         let phase = (position % u128::from(up)) as u64;
-        // Input samples base - half + 1 ..= base + half, shifted by the padding.
-        let window = &padded[base + 1..base + 1 + width];
+        // The padded window starts at base + 1, shifted for the omitted middle.
+        let start = base + 1;
+        let window = if start < half {
+            &edges[start..start + width]
+        } else if start + half > input.len() {
+            &edges[start - skipped..start - skipped + width]
+        } else {
+            &input[start - half..start + half]
+        };
         let value = match &bank {
             None => {
                 taps(cutoff, half, phase as f64 / up as f64, &mut scratch);
@@ -218,6 +233,24 @@ mod tests {
         for (from, to) in [(768_000, 16_000), (u32::MAX, 16_000), (1_000_000_000, 7), (192_000, 8_000)] {
             for len in [1, 10, 5_000] {
                 assert_eq!(resample(&vec![0.1; len], from, to).len(), output_len(len, from, to), "{from} -> {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn edge_windows_match_explicit_silence() {
+        // Whole rate periods keep the padded and unpadded clips phase-aligned.
+        for (from, to) in [(3, 1), (2, 3)] {
+            let pad = from as usize * 512;
+            let offset = to as usize * 512;
+            let half = (ZEROS / (ROLLOFF * (to as f64 / from as f64).min(1.0))).ceil() as usize;
+            for len in [1, half, 4 * half - 1, 4 * half, 4 * half + 1, 4096] {
+                let input = sine(0.1, from, len, 0.7);
+                let mut padded = vec![0.; len + 2 * pad];
+                padded[pad..pad + len].copy_from_slice(&input);
+                let expected = resample(&padded, from, to);
+                let actual = resample(&input, from, to);
+                assert_eq!(actual, &expected[offset..offset + actual.len()], "{from} -> {to}, len {len}");
             }
         }
     }
