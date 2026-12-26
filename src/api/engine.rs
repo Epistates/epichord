@@ -211,6 +211,17 @@ impl Engine {
         })
     }
 
+    /// Check before scanning or copying a preview window on the capture thread.
+    pub(crate) fn preview_info(&self, options: &TranscribeOptions) -> Result<&SpeechToTextInfo> {
+        let stt = self.recognizer()?;
+        if stt.worker.preview_blocked() {
+            // Invalid options take precedence over cancellation, as in recognize_live.
+            validate::transcribe_options(&stt.info, options)?;
+            return Err(Error::Cancelled);
+        }
+        Ok(&stt.info)
+    }
+
     /// Run a live-session request: the options were not checked yet.
     pub(crate) fn recognize_live(
         &self,

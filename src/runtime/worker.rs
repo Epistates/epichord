@@ -144,6 +144,17 @@ impl<M: 'static> Worker<M> {
         }
     }
 
+    /// Avoid preparing expensive speculative work that would be refused now.
+    /// This does not reserve a slot. Admission still checks under the queue lock.
+    pub(crate) fn preview_blocked(&self) -> bool {
+        let state = lock(&self.shared.state);
+        // Let enqueue handle shutdown errors and deliver replies to cancelled jobs.
+        !state.closing
+            && state.dead.is_none()
+            && (state.busy || !state.queue.is_empty())
+            && !state.queue.iter().any(|job| job.token.is_cancelled())
+    }
+
     /// Atomically retain an in-flight prediction as a normal request.
     /// Competes with preemption under the same queue lock.
     pub(crate) fn promote(&self, token: &CancelToken) -> bool {
@@ -460,10 +471,26 @@ mod tests {
     fn previews_are_refused_while_busy() {
         let worker = worker(IDLE);
         let (release, running) = blocker(&worker);
+        assert!(worker.preview_blocked());
         assert!(matches!(worker.run(true, |_, _| Ok(())).wait(), Err(Error::Cancelled)));
         release.send(()).unwrap();
         running.wait().unwrap();
+        assert!(!worker.preview_blocked());
         worker.run(true, |_, _| Ok(())).wait().unwrap();
+    }
+
+    #[test]
+    fn preview_preflight_defers_to_enqueue_when_cancelled_jobs_need_replies() {
+        let worker = worker(IDLE);
+        let (release, running) = blocker(&worker);
+        let queued = worker.run(false, |_, _| Ok(()));
+        assert!(worker.preview_blocked());
+        queued.cancel();
+        assert!(!worker.preview_blocked());
+        assert!(worker.run(true, |_, _| Ok(())).wait().unwrap_err().is_cancelled());
+        assert!(queued.wait().unwrap_err().is_cancelled());
+        release.send(()).unwrap();
+        running.wait().unwrap();
     }
 
     #[test]
