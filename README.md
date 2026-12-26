@@ -22,6 +22,9 @@ standard library threads. See [build options](#features) and the
 **[0.2.0 release](CHANGELOG.md)** · [Apple silicon setup](#building) ·
 [Linux and Windows setup](#linux-and-windows-with-nvidia) · [CLI](#command-line)
 
+**[Try a first contribution](challenges/README.md)** — optimize English number spelling,
+resampling or speech detection with a local score. No model or GPU required.
+
 ## Quick start
 
 On Apple silicon, install the [build prerequisites](#building) and the

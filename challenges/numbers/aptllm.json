@@ -1,0 +1,13 @@
+{
+  "title": "Spell English numbers with fewer temporary strings",
+  "objective": "Minimize cumulative heap requests for English text-to-speech number spelling while preserving every word, space and hyphen.",
+  "metric": "Requested bytes",
+  "direction": "min",
+  "solution": "src/text/numbers.rs",
+  "inputs": [
+    "challenges/numbers/check.sh",
+    "challenges/numbers/evaluate.rs"
+  ],
+  "evaluate": ["sh", "challenges/numbers/check.sh"],
+  "timeoutMs": 60000
+}
