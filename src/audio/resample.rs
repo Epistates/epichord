@@ -72,6 +72,7 @@ fn taps(cutoff: f64, half: usize, fraction: f64, row: &mut [f32]) {
 
 /// Polyphase filter bank for one conversion.
 struct Bank {
+    phases: usize,
     /// Taps on each side of the centre, in input samples.
     half: usize,
     /// Row `p` holds `2 * half` taps for fractional delay `p / phases`.
@@ -79,20 +80,39 @@ struct Bank {
 }
 
 impl Bank {
-    fn new(cutoff: f64, half: usize, phases: usize, interpolate: bool) -> Self {
+    fn new(cutoff: f64, half: usize, phases: usize) -> Self {
         let width = 2 * half;
-        // Only interpolation reads the upper endpoint of the last interval.
-        let mut rows = vec![0f32; (phases + usize::from(interpolate)) * width];
+        // The windowed sinc is even. The row at 1 - f is the row at f
+        // in reverse, including the interpolation endpoint at f = 1.
+        let mut rows = vec![0f32; (phases / 2 + 1) * width];
         for (p, row) in rows.chunks_exact_mut(width).enumerate() {
             taps(cutoff, half, p as f64 / phases as f64, row);
         }
-        Self { half, rows }
+        Self { half, phases, rows }
     }
 
-    fn row(&self, p: usize) -> &[f32] {
+    fn apply(&self, p: usize, window: &[f32]) -> f32 {
+        let index = p.min(self.phases - p);
         let width = 2 * self.half;
-        &self.rows[p * width..(p + 1) * width]
+        let row = &self.rows[index * width..(index + 1) * width];
+        if p == index { dot(row, window) } else { reverse_dot(row, window) }
     }
+}
+
+// Read coefficients backwards but accumulate samples in the same lanes as dot.
+#[inline]
+fn reverse_dot(a: &[f32], b: &[f32]) -> f32 {
+    debug_assert_eq!(a.len(), b.len());
+    let (a_tail, a_chunks) = a.as_rchunks::<8>();
+    let (b_chunks, b_tail) = b.as_chunks::<8>();
+    let mut lanes = [0f32; 8];
+    for (x, y) in a_chunks.iter().rev().zip(b_chunks) {
+        for i in 0..8 {
+            lanes[i] += x[7 - i] * y[i];
+        }
+    }
+    let tail: f32 = a_tail.iter().rev().zip(b_tail).map(|(x, y)| x * y).sum();
+    lanes.iter().sum::<f32>() + tail
 }
 
 /// Independent lanes give LLVM a vectorizable inner loop on NEON and x86.
@@ -116,7 +136,7 @@ pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
 ///
 /// Reductions by more than [`MAX_STAGE_RATIO`] run as a chain of stages of at
 /// most that ratio, so the filter never exceeds about a thousand taps and the
-/// filter bank about 4 MB, whatever the rates. Short clips compute their taps
+/// filter bank about 2 MB, whatever the rates. Short clips compute their taps
 /// directly instead of building a bank.
 pub(crate) fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to {
@@ -148,7 +168,7 @@ fn convert(input: &[f32], from: u32, to: u32, count: usize) -> Vec<f32> {
     let exact = up <= MAX_PHASES as u64;
     let phases = if exact { up as usize } else { MAX_PHASES };
     // A bank only pays off when there are more outputs than rows to build.
-    let bank = (count > phases).then(|| Bank::new(cutoff, half, phases, !exact));
+    let bank = (count > phases).then(|| Bank::new(cutoff, half, phases));
     let mut scratch = vec![0f32; if bank.is_some() { 0 } else { width }];
 
     // Only windows crossing a boundary need padding. Keep the first and last
@@ -160,10 +180,11 @@ fn convert(input: &[f32], from: u32, to: u32, count: usize) -> Vec<f32> {
     edges[half..half + split].copy_from_slice(&input[..split]);
     edges[half + split..half + kept].copy_from_slice(&input[split + skipped..]);
     let mut output = Vec::with_capacity(count);
-    for j in 0..count as u128 {
-        let position = j * u128::from(down);
-        let base = (position / u128::from(up)) as usize;
-        let phase = (position % u128::from(up)) as u64;
+    // Advance by down/up input samples per output, carrying the fractional
+    // remainder exactly without dividing a wide sample index in the hot loop.
+    let (step, remainder) = ((down / up) as usize, down % up);
+    let (mut base, mut phase) = (0usize, 0u64);
+    for _ in 0..count {
         // The padded window starts at base + 1, shifted for the omitted middle.
         let start = base + 1;
         let window = if start < half {
@@ -178,17 +199,23 @@ fn convert(input: &[f32], from: u32, to: u32, count: usize) -> Vec<f32> {
                 taps(cutoff, half, phase as f64 / up as f64, &mut scratch);
                 dot(&scratch, window)
             }
-            Some(bank) if exact => dot(bank.row(phase as usize), window),
+            Some(bank) if exact => bank.apply(phase as usize, window),
             Some(bank) => {
                 let scaled = phase as f64 * MAX_PHASES as f64 / up as f64;
                 let p = scaled.floor() as usize;
                 let weight = (scaled - p as f64) as f32;
-                let low = dot(bank.row(p), window);
-                let high = dot(bank.row(p + 1), window);
+                let low = bank.apply(p, window);
+                let high = bank.apply(p + 1, window);
                 low + (high - low) * weight
             }
         };
         output.push(value);
+        base += step;
+        phase += remainder;
+        if phase >= up {
+            phase -= up;
+            base += 1;
+        }
     }
     output
 }
@@ -281,6 +308,44 @@ mod tests {
         let middle = &output[400..output.len() - 400];
         let rms = (middle.iter().map(|v| v * v).sum::<f32>() / middle.len() as f32).sqrt();
         assert!(20.0 * rms.log10() < -70.0, "alias at {:.1} dB", 20.0 * rms.log10());
+    }
+
+    #[test]
+    fn mirrored_rows_match_direct_taps_including_the_endpoint() {
+        // Exercise every even remainder of the eight-lane dot product.
+        for half in 68..72 {
+            let window = sine(3100., 16000, 2 * half, 0.7);
+            for phases in [1, 2, 7, 16] {
+                let bank = Bank::new(ROLLOFF, half, phases);
+                let mut direct = vec![0.; 2 * half];
+                for p in 0..=phases {
+                    taps(ROLLOFF, half, p as f64 / phases as f64, &mut direct);
+                    let error = (bank.apply(p, &window) - dot(&direct, &window)).abs();
+                    assert!(error < 1e-6, "half={half}, phase={p}/{phases}, error={error}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn phase_carries_match_absolute_sample_positions() {
+        for (from, to) in [(44100, 16000), (16000, 44100), (48000, 16000)] {
+            let input = sine(1777., from, 10000, 0.3);
+            let output = resample(&input, from, to);
+            let cutoff = ROLLOFF * (to as f64 / from as f64).min(1.);
+            let half = (ZEROS / cutoff).ceil() as usize;
+            let mut row = vec![0.; 2 * half];
+            for j in (0..output.len()).step_by(137) {
+                let position = j * from as usize;
+                let base = position / to as usize;
+                if base < half || base + half >= input.len() {
+                    continue;
+                }
+                taps(cutoff, half, (position % to as usize) as f64 / to as f64, &mut row);
+                let expected = dot(&row, &input[base + 1 - half..=base + half]);
+                assert!((output[j] - expected).abs() < 1e-6, "{from} -> {to}, sample {j}");
+            }
+        }
     }
 
     #[test]
