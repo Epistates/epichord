@@ -133,7 +133,26 @@ fn collect_regions(
 ) -> Vec<Range<usize>> {
     let samples = |seconds: f64| (seconds.max(0.0) * f64::from(rate)).round() as usize;
     let frame = frame.max(1);
-    let mut runs: Vec<Range<usize>> = Vec::new();
+    let min_silence = samples(params.min_silence_seconds);
+    let min_speech = samples(params.min_speech_seconds).max(1);
+    let padding = samples(params.padding_seconds);
+    let mut regions: Vec<Range<usize>> = Vec::new();
+    let mut emit = |run: Range<usize>| {
+        if run.len() < min_speech {
+            return;
+        }
+        let refined = refine(run.clone());
+        let run = if refined.len() >= min_speech { refined } else { run };
+        let padded = run.start.saturating_sub(padding)..(run.end + padding).min(len);
+        match regions.last_mut() {
+            Some(last) if padded.start <= last.end => last.end = padded.end,
+            _ => regions.push(padded),
+        }
+    };
+
+    // Bridge short pauses before testing duration. Only the latest run
+    // can still grow, so earlier runs can go straight into the output.
+    let mut pending: Option<Range<usize>> = None;
     let mut index = 0;
     while index < active.len() {
         if !active[index] {
@@ -144,27 +163,17 @@ fn collect_regions(
         while index < active.len() && active[index] {
             index += 1;
         }
-        runs.push((begin * frame).min(len)..(index * frame).min(len));
-    }
-    let min_silence = samples(params.min_silence_seconds);
-    let mut merged: Vec<Range<usize>> = Vec::new();
-    for run in runs {
-        match merged.last_mut() {
-            Some(last) if run.start - last.end < min_silence => last.end = run.end,
-            _ => merged.push(run),
+        let run = (begin * frame).min(len)..(index * frame).min(len);
+        if let Some(last) = &mut pending
+            && run.start - last.end < min_silence
+        {
+            last.end = run.end;
+        } else if let Some(done) = pending.replace(run) {
+            emit(done);
         }
     }
-    let min_speech = samples(params.min_speech_seconds);
-    let padding = samples(params.padding_seconds);
-    let mut regions: Vec<Range<usize>> = Vec::new();
-    for run in merged.into_iter().filter(|run| run.len() >= min_speech.max(1)) {
-        let refined = refine(run.clone());
-        let run = if refined.len() >= min_speech.max(1) { refined } else { run };
-        let padded = run.start.saturating_sub(padding)..(run.end + padding).min(len);
-        match regions.last_mut() {
-            Some(last) if padded.start <= last.end => last.end = padded.end,
-            _ => regions.push(padded),
-        }
+    if let Some(last) = pending {
+        emit(last);
     }
     regions
 }
@@ -510,6 +519,21 @@ mod tests {
         assert_eq!(regions_from_frames(&frames, 10, 45, 100, &bridged), vec![10..45]);
         let padded = VadParams { padding_seconds: 0.05, ..params };
         assert_eq!(regions_from_frames(&frames, 10, 50, 100, &padded), vec![5..50]);
+    }
+
+    #[test]
+    fn bridge_before_filtering_and_flush_the_short_final_frame() {
+        let params = VadParams {
+            min_speech_seconds: 0.25,
+            min_silence_seconds: 0.2,
+            padding_seconds: 0.0,
+            ..VadParams::default()
+        };
+        // A single silent frame joins two short bursts. Two silent frames
+        // meet the pause threshold exactly and must separate the next run.
+        let frames = [true, false, true, false, false, true, true, true];
+        assert_eq!(regions_from_frames(&frames, 10, 75, 100, &params), vec![0..30, 50..75]);
+        assert_eq!(regions_from_frames(&frames, 10, 74, 100, &params), vec![0..30]);
     }
 
     #[test]
