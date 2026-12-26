@@ -1,0 +1,16 @@
+{
+  "title": "Reduce heap use during audio resampling",
+  "objective": "Minimize cumulative heap requests across four conversions while preserving lengths, passband quality and alias rejection.",
+  "metric": "Requested bytes",
+  "direction": "min",
+  "solution": "src/audio/resample.rs",
+  "inputs": [
+    "challenges/resample/check.sh",
+    "challenges/resample/evaluate.rs"
+  ],
+  "evaluate": [
+    "sh",
+    "challenges/resample/check.sh"
+  ],
+  "timeoutMs": 60000
+}
