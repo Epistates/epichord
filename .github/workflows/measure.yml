@@ -5,6 +5,7 @@ on:
       - 'challenges/**'
       - '.github/workflows/measure.yml'
       - 'src/audio/**'
+      - 'src/text/numbers.rs'
   push:
     branches: [main]
   workflow_dispatch:
@@ -19,6 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustc -Vv
+      - run: sh challenges/numbers/check.sh
       - run: sh challenges/resample/check.sh
       - run: sh challenges/speech/check.sh
       - name: Test the optional speech evaluator without recordings
