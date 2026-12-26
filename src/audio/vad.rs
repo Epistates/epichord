@@ -119,6 +119,17 @@ pub fn regions_from_frames(
     rate: u32,
     params: &VadParams,
 ) -> Vec<Range<usize>> {
+    collect_regions(active, frame, len, rate, params, |run| run)
+}
+
+fn collect_regions(
+    active: &[bool],
+    frame: usize,
+    len: usize,
+    rate: u32,
+    params: &VadParams,
+    refine: impl Fn(Range<usize>) -> Range<usize>,
+) -> Vec<Range<usize>> {
     let samples = |seconds: f64| (seconds.max(0.0) * f64::from(rate)).round() as usize;
     let frame = frame.max(1);
     let mut runs: Vec<Range<usize>> = Vec::new();
@@ -146,6 +157,8 @@ pub fn regions_from_frames(
     let padding = samples(params.padding_seconds);
     let mut regions: Vec<Range<usize>> = Vec::new();
     for run in merged.into_iter().filter(|run| run.len() >= min_speech.max(1)) {
+        let refined = refine(run.clone());
+        let run = if refined.len() >= min_speech.max(1) { refined } else { run };
         let padded = run.start.saturating_sub(padding)..(run.end + padding).min(len);
         match regions.last_mut() {
             Some(last) if padded.start <= last.end => last.end = padded.end,
@@ -155,15 +168,38 @@ pub fn regions_from_frames(
     regions
 }
 
+// Keep the original boundary for gradual attacks and releases. Only trim
+// silence when the signal rises sharply within the 2 ms safety margin.
+fn quiet_edge(mut samples: impl Iterator<Item = f32>, floor: f32, margin: usize) -> usize {
+    let Some(quiet) = samples.position(|x| x.abs() >= floor) else { return 0 };
+    if quiet > margin && samples.take(margin).any(|x| x.abs() >= 4.0 * floor) { quiet - margin } else { 0 }
+}
+
 /// Speech regions of a clip found by frame energy, as sample index ranges.
 ///
 /// The threshold adapts to the clip: a frame starts speech when it is
 /// `margin_db` above the clip's noise floor (but never needs more than half
-/// the way to the loudest frame, and never less than `floor_db`). Deterministic.
+/// the way to the loudest frame, and never less than `floor_db`). At detected
+/// sharp transitions, trim quiet samples within the boundary frame before padding,
+/// retaining a 2 ms margin and respecting the minimum speech duration.
 pub fn speech_regions(samples: &Samples, params: &VadParams) -> Vec<Range<usize>> {
     let frame = params.frame_len(samples.rate);
     let active = active_frames(&frame_levels(&samples.values, frame), params);
-    regions_from_frames(&active, frame, samples.len(), samples.rate, params)
+    // A loud onset can activate a whole frame. Trim only consecutive samples
+    // below the absolute floor at detected transitions, before adding padding.
+    let floor = 10_f32.powf(params.floor_db / 20.);
+    // Leave a small margin for soft consonants and waveform zero crossings.
+    let margin = (0.002 * f64::from(samples.rate)).ceil() as usize;
+    collect_regions(&active, frame, samples.len(), samples.rate, params, |mut run| {
+        let values = &samples.values[run.clone()];
+        if run.start > 0 {
+            run.start += quiet_edge(values.iter().take(frame).copied(), floor, margin);
+        }
+        if run.end < samples.len() {
+            run.end -= quiet_edge(values.iter().rev().take(frame).copied(), floor, margin);
+        }
+        run
+    })
 }
 
 /// Seconds of silence at the end of the clip: the whole clip when it holds no
@@ -381,6 +417,37 @@ mod tests {
         let padded = speech_regions(&audio, &VadParams::default());
         assert!(near(padded[0].start, at(0.9), 0.03) && near(padded[1].end, at(4.4), 0.03), "{padded:?}");
         assert_eq!(EnergyVad::default().regions(&audio).unwrap(), padded);
+    }
+
+    #[test]
+    fn quiet_edges_are_trimmed_before_padding() {
+        let mut values = vec![0.; RATE as usize];
+        values[at(0.211)..at(0.609)].fill(0.1);
+        let audio = Samples::new(values, RATE);
+        let mut params = VadParams { padding_seconds: 0., ..Default::default() };
+        assert_eq!(speech_regions(&audio, &params), vec![at(0.209)..at(0.611)]);
+        assert!((trailing_silence(&audio, &params) - 0.389).abs() < 1e-6);
+        params.padding_seconds = 0.1;
+        assert_eq!(speech_regions(&audio, &params), vec![at(0.109)..at(0.711)]);
+    }
+
+    #[test]
+    fn soft_edges_keep_the_full_frame() {
+        let mut values = vec![0.; RATE as usize];
+        values[at(0.211)..at(0.609)].fill(0.008);
+        values[at(0.25)..at(0.57)].fill(0.1);
+        let audio = Samples::new(values, RATE);
+        let params = VadParams { padding_seconds: 0., ..Default::default() };
+        assert_eq!(speech_regions(&audio, &params), vec![at(0.2)..at(0.62)]);
+    }
+
+    #[test]
+    fn edge_trimming_preserves_minimum_duration() {
+        let mut values = vec![0.; RATE as usize];
+        values[at(0.211)..at(0.271)].fill(0.1);
+        let audio = Samples::new(values, RATE);
+        let params = VadParams { padding_seconds: 0., ..Default::default() };
+        assert_eq!(speech_regions(&audio, &params), vec![at(0.2)..at(0.28)]);
     }
 
     #[test]
