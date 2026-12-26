@@ -185,11 +185,12 @@ impl Transcription {
         if self.audio.is_empty() {
             return Pending::ready(Ok(Transcript { preview: true, ..Transcript::default() }));
         }
-        let (draft, utterance) = (Arc::clone(&self.draft), self.utterance);
         let rate = self.rate as usize;
-        let Some(info) = self.engine.speech_to_text_info() else {
-            return Pending::failed(Error::NoModel("speech-to-text"));
+        let info = match self.engine.preview_info(&self.options) {
+            Ok(info) => info,
+            Err(error) => return Pending::failed(error),
         };
+        let (draft, utterance) = (Arc::clone(&self.draft), self.utterance);
         let seconds = info.window_seconds(&self.options);
         // Timestamp alignment requires a fresh encoder pass. A CPU resample
         // can also change the end of the prefix when new samples arrive.
@@ -419,6 +420,9 @@ mod tests {
         let slow = session.preview();
         running.recv().unwrap();
         assert!(matches!(session.preview().wait(), Err(Error::Cancelled)), "busy previews are refused");
+        let mut invalid = engine.transcription(TranscribeOptions::new().language("xx"));
+        invalid.push(&[0.1; 1600]);
+        assert!(matches!(invalid.preview().wait(), Err(Error::UnsupportedLanguage { .. })));
         let finished = session.finish();
         assert!(slow.wait().unwrap_err().is_cancelled(), "the final preempts the preview");
         assert_eq!(finished.wait().unwrap().text, "final");
