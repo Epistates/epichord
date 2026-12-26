@@ -21,3 +21,7 @@ jobs:
       - run: rustc -Vv
       - run: sh challenges/resample/check.sh
       - run: sh challenges/speech/check.sh
+      - name: Test the optional speech evaluator without recordings
+        run: |
+          rustc --edition=2024 -O --test challenges/speech-real/evaluate.rs -o "$RUNNER_TEMP/speech-tests"
+          "$RUNNER_TEMP/speech-tests" --test-threads=1

@@ -12,3 +12,9 @@ For resampling, compare the same compiler, optimization settings and architectur
 For speech, the standalone evaluator supplies a minimal sample container and runs the actual detector. It disables padding and uses noise with labeled bursts at 8, 16, 22.05 and 48 kHz. Higher rates contribute more samples. The score is a boundary proxy. Confirm on unseen recordings and check transcription quality before claiming an improvement.
 
 Keep the checks and tests fixed. Run `cargo test --locked --no-default-features -p epichord --lib audio::` before merging. With AptLLM installed, run `aptllm --challenge resample baseline` or `aptllm --challenge speech baseline` from the same root.
+
+## Optional check on real recordings
+
+The [LibriSpeech check](speech-real/README.md) measures speech boundaries against
+aligned words. It requires a separate local cache. The standard checks above and
+CI run without it.
