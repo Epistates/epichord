@@ -1,0 +1,13 @@
+{
+  "title": "Reduce allocation traffic when cutting continuous speech",
+  "objective": "Minimize cumulative requested heap bytes for continuous transcription segment decisions. Preserve the exact cut sample for pauses, hard cuts and silence.",
+  "metric": "Requested bytes",
+  "direction": "min",
+  "solution": "src/audio/vad.rs",
+  "inputs": [
+    "challenges/stream-cut/check.sh",
+    "challenges/stream-cut/evaluate.rs"
+  ],
+  "evaluate": ["sh", "challenges/stream-cut/check.sh"],
+  "timeoutMs": 60000
+}

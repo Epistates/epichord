@@ -6,6 +6,7 @@ From the repository root, use stable Rust with edition 2024 support and a POSIX 
 | --- | --- | --- |
 | `sh challenges/numbers/check.sh` | `src/text/numbers.rs` | Requested heap bytes to spell 2,040 English numbers |
 | `sh challenges/resample/check.sh` | `src/audio/resample.rs` | Cumulative requested heap bytes across four sample rate conversions |
+| `sh challenges/stream-cut/check.sh` | `src/audio/vad.rs` | Requested heap bytes for 30 continuous transcription cut decisions |
 | `sh challenges/speech/check.sh` | `src/audio/vad.rs` | Total missed and extra samples across four synthetic clips |
 
 ## First contribution
@@ -56,7 +57,21 @@ changed inputs. Keep private recordings and caches out of the PR.
 
 For resampling, compare the same compiler, optimization settings and architecture. The counter charges the full requested size of reallocations. It measures allocation traffic, which can differ from peak memory. Preserve the expected length, finite samples, passband fidelity and alias rejection. Check runtime separately before merging.
 
+For `stream-cut`, follow [the continuous transcription call site](../src/api/transcription/continuous.rs)
+to `first_cut` in [vad.rs](../src/audio/vad.rs). The session supplies one window
+plus a single lookahead sample. Look for intermediate collections built while
+choosing a pause. Preserve which pause wins, including ties, and retain enough
+context for the next word.
+
+The check uses six synthetic patterns at five sample rates from 8 to 48 kHz.
+It pins the exact first cut in source samples and checks that the batch splitter
+covers the clip in two adjacent pieces at that cut. Only heap requests inside
+`first_cut` count. Input generation, batch verification and model inference are
+outside the score. Check runtime separately before claiming a latency improvement.
+
 For speech, the standalone evaluator supplies a minimal sample container and runs the actual detector. It disables padding and uses noise with labeled bursts at 8, 16, 22.05 and 48 kHz. Higher rates contribute more samples. The score is a boundary proxy. Confirm on unseen recordings and check transcription quality before claiming an improvement.
+
+Both `speech` and `stream-cut` use the same file. Run both checks after editing it.
 
 Keep the checks and tests fixed. Run `cargo test --locked --no-default-features -p epichord --lib audio::` before merging.
 
