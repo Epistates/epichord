@@ -12,7 +12,18 @@ use crate::types::{Architecture, SpeechToTextInfo, TranscribeOptions, Transcript
 #[derive(Clone, Copy)]
 pub(crate) enum Pass {
     Final,
-    Preview { utterance: u64, start: usize },
+    Preview {
+        utterance: u64,
+        start: usize,
+    },
+    /// Already cropped to the latest window. Decode from scratch at preview priority.
+    TailPreview,
+}
+
+impl Pass {
+    pub(super) fn is_preview(self) -> bool {
+        !matches!(self, Self::Final)
+    }
 }
 
 /// The accepted sample rate closest to `rate`, on a logarithmic scale.
@@ -61,10 +72,7 @@ fn ask(
     job: &CancelToken,
 ) -> Result<Transcript> {
     job.check()?;
-    let mut transcript =
-        model.transcribe(&SttRequest { audio, options: options.clone(), kind, preview_start, draft }, job)?;
-    transcript.preview = matches!(kind, SttKind::Preview { .. });
-    Ok(transcript)
+    model.transcribe(&SttRequest { audio, options: options.clone(), kind, preview_start, draft }, job)
 }
 
 /// Transcribe `audio` of any length and rate.
@@ -101,15 +109,17 @@ pub(crate) fn transcribe(
         // A CPU resampler can revise the last filter taps as new input
         // arrives. Only the original samples carry a stable window origin.
         let (kind, start) = match pass {
-            Pass::Final => (SttKind::Final, None),
+            Pass::Final | Pass::TailPreview => (SttKind::Final, None),
             Pass::Preview { utterance, start } => {
                 (SttKind::Preview { utterance }, (audio.rate == source_rate).then_some(start))
             }
         };
-        return ask(model, audio, options, kind, start, draft, job);
+        let mut transcript = ask(model, audio, options, kind, start, draft, job)?;
+        transcript.preview = pass.is_preview();
+        return Ok(transcript);
     }
     let rate = f64::from(audio.rate);
-    if matches!(pass, Pass::Preview { .. }) {
+    if pass.is_preview() {
         let start = audio.values.len() - max;
         let mut tail = audio;
         tail.values.copy_within(start.., 0);
