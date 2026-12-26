@@ -86,10 +86,10 @@ fn frame_levels(values: &[f32], frame: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Per-frame speech decisions from frame levels, with hysteresis.
-fn active_frames(levels: &[f32], params: &VadParams) -> Vec<bool> {
+/// Per-frame decisions with hysteresis, and the estimated noise floor.
+fn active_frames(levels: &[f32], params: &VadParams) -> (Vec<bool>, f32) {
     if levels.is_empty() {
-        return Vec::new();
+        return (Vec::new(), f32::NEG_INFINITY);
     }
     let mut ordered = levels.to_vec();
     let (_, &mut noise, upper) = ordered.select_nth_unstable_by(levels.len() / 10, f32::total_cmp);
@@ -99,13 +99,14 @@ fn active_frames(levels: &[f32], params: &VadParams) -> Vec<bool> {
     let start = (noise + params.margin_db).min((noise + peak) / 2.0).max(params.floor_db);
     let keep = (start - params.hysteresis_db).max(params.floor_db);
     let mut speaking = false;
-    levels
+    let active = levels
         .iter()
         .map(|&level| {
             speaking = if speaking { level > keep } else { level > start };
             speaking
         })
-        .collect()
+        .collect();
+    (active, noise)
 }
 
 /// Turn per-frame decisions into sample ranges: drop speech shorter than
@@ -179,12 +180,21 @@ fn quiet_edge(mut samples: impl Iterator<Item = f32>, floor: f32, margin: usize)
 ///
 /// The threshold adapts to the clip: a frame starts speech when it is
 /// `margin_db` above the clip's noise floor (but never needs more than half
-/// the way to the loudest frame, and never less than `floor_db`). At detected
-/// sharp transitions, trim quiet samples within the boundary frame before padding,
-/// retaining a 2 ms margin and respecting the minimum speech duration.
+/// the way to the loudest frame, and never less than `floor_db`). When padding
+/// covers less than a frame, retain adjacent low-level speech and trim quiet
+/// edges at sharp transitions, preserving a 2 ms margin and minimum duration.
 pub fn speech_regions(samples: &Samples, params: &VadParams) -> Vec<Range<usize>> {
     let frame = params.frame_len(samples.rate);
-    let active = active_frames(&frame_levels(&samples.values, frame), params);
+    let levels = frame_levels(&samples.values, frame);
+    let (active, noise) = active_frames(&levels, params);
+    let padding = (params.padding_seconds * f64::from(samples.rate)).round() as usize;
+    if padding >= frame {
+        return regions_from_frames(&active, frame, samples.len(), samples.rate, params);
+    }
+    // Retain one frame of context for a weak transition clearly above the
+    // background. Count any explicitly requested padding toward that context.
+    let edge = (noise + params.margin_db).max(params.floor_db - params.hysteresis_db);
+    let extension = frame - padding;
     // A loud onset can activate a whole frame. Trim only consecutive samples
     // below the absolute floor at detected transitions, before adding padding.
     let floor = 10_f32.powf(params.floor_db / 20.);
@@ -192,10 +202,14 @@ pub fn speech_regions(samples: &Samples, params: &VadParams) -> Vec<Range<usize>
     let margin = (0.002 * f64::from(samples.rate)).ceil() as usize;
     collect_regions(&active, frame, samples.len(), samples.rate, params, |mut run| {
         let values = &samples.values[run.clone()];
-        if run.start > 0 {
+        if run.start > 0 && levels[run.start / frame - 1] > edge {
+            run.start = run.start.saturating_sub(extension);
+        } else if run.start > 0 {
             run.start += quiet_edge(values.iter().take(frame).copied(), floor, margin);
         }
-        if run.end < samples.len() {
+        if run.end < samples.len() && levels[run.end / frame] > edge {
+            run.end = (run.end.saturating_add(extension)).min(samples.len());
+        } else if run.end < samples.len() {
             run.end -= quiet_edge(values.iter().rev().take(frame).copied(), floor, margin);
         }
         run
@@ -285,7 +299,7 @@ fn split(values: &[f32], sample_rate: u32, max_seconds: f64, overlap_seconds: f6
     let levels = frame_levels(values, frame);
     let params = VadParams { padding_seconds: 0.0, min_silence_seconds: 0.1, ..VadParams::default() };
     let hop = params.frame_len(sample_rate);
-    let active = active_frames(&frame_levels(values, hop), &params);
+    let (active, _) = active_frames(&frame_levels(values, hop), &params);
     let speech = regions_from_frames(&active, hop, len, sample_rate, &params);
     // Per split frame: whether any of it is speech.
     let mut voiced = vec![false; levels.len()];
@@ -420,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn quiet_edges_are_trimmed_before_padding() {
+    fn sharp_edges_are_refined_only_when_padding_is_short() {
         let mut values = vec![0.; RATE as usize];
         values[at(0.211)..at(0.609)].fill(0.1);
         let audio = Samples::new(values, RATE);
@@ -428,7 +442,19 @@ mod tests {
         assert_eq!(speech_regions(&audio, &params), vec![at(0.209)..at(0.611)]);
         assert!((trailing_silence(&audio, &params) - 0.389).abs() < 1e-6);
         params.padding_seconds = 0.1;
-        assert_eq!(speech_regions(&audio, &params), vec![at(0.109)..at(0.711)]);
+        assert_eq!(speech_regions(&audio, &params), vec![at(0.1)..at(0.72)]);
+    }
+
+    #[test]
+    fn quiet_context_is_retained_once() {
+        let mut values = vec![0.; RATE as usize];
+        values[at(0.18)..at(0.62)].fill(0.002);
+        values[at(0.2)..at(0.6)].fill(0.1);
+        let audio = Samples::new(values, RATE);
+        for padding_seconds in [0., 0.01, 0.02] {
+            let params = VadParams { padding_seconds, ..Default::default() };
+            assert_eq!(speech_regions(&audio, &params), vec![at(0.18)..at(0.62)]);
+        }
     }
 
     #[test]
