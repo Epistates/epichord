@@ -192,18 +192,30 @@ impl Transcription {
         };
         let (draft, utterance) = (Arc::clone(&self.draft), self.utterance);
         let seconds = info.window_seconds(&self.options);
-        // Timestamp alignment requires a fresh encoder pass. A CPU resample
-        // can also change the end of the prefix when new samples arrive.
-        let start = if info.architecture == Architecture::CohereAsr
+        let window = ((seconds * rate as f64) as usize).max(1);
+        let listed_rate = info.sample_rates.contains(&self.rate);
+        let native = info.sample_rates.is_empty() || listed_rate;
+        // Timestamp alignment requires a fresh encoder pass.
+        let rolling = info.architecture == Architecture::CohereAsr
             && info.incremental_previews
             && !self.options.timestamps
-            && info.sample_rates.contains(&self.rate)
-            && seconds >= 6.0
-        {
+            && listed_rate
+            && seconds >= 6.0;
+        let start = if rolling {
             let previous = locked(&draft).start;
-            rolling_start(&self.audio, rate, (seconds * rate as f64) as usize, previous)
+            rolling_start(&self.audio, rate, window, previous)
+        } else if native {
+            // The backend can consume this exact tail. Avoid copying extra PCM
+            // only to shift and truncate it on the worker.
+            self.audio.len().saturating_sub(window)
         } else {
+            // The CPU resampler needs filter context and a phase-aligned origin.
             preview_offset(self.audio.len(), rate, seconds) * rate
+        };
+        let (pass, previous) = if native && !rolling && start > 0 {
+            (Pass::TailPreview, None)
+        } else {
+            (Pass::Preview { utterance, start }, self.previous_text(start))
         };
         let observer = Box::new(move |transcript: &mut Transcript| {
             super::recognize::shift(transcript, (offset as f64 + start as f64) / rate as f64);
@@ -216,8 +228,8 @@ impl Transcription {
         self.engine.recognize_live(
             Samples::new(self.audio[start..].to_vec(), self.rate),
             &self.options,
-            Pass::Preview { utterance, start },
-            self.previous_text(start),
+            pass,
+            previous,
             Some(observer),
         )
     }
@@ -496,6 +508,60 @@ mod tests {
             assert_eq!(copied, 36 * rate + extra);
         }
         assert_eq!(preview_offset(34 * rate, rate, 35.0), 0);
+    }
+
+    #[test]
+    fn sliding_preview_remains_preemptible_during_a_fresh_decode() {
+        let (started, running) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let mut first = true;
+        let model = FakeStt(Box::new(move |request, job| {
+            assert_eq!(request.kind, SttKind::Final);
+            if first {
+                first = false;
+                started.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                job.check()?;
+            }
+            Ok(Transcript::new("done".into()))
+        }));
+        let engine = testing::engine(Some(model), None);
+        let mut session = engine.transcription(TranscribeOptions::new());
+        session.push(&vec![0.1; 32001]);
+        let preview = session.preview();
+        running.recv_timeout(Duration::from_secs(5)).unwrap();
+        let final_request = engine.transcribe_pcm(&[0.1; 1600], 16000, TranscribeOptions::new());
+        release.send(()).unwrap();
+        assert!(matches!(preview.wait(), Err(Error::Cancelled)));
+        assert_eq!(final_request.wait().unwrap().text, "done");
+    }
+
+    #[test]
+    fn sliding_previews_decode_the_exact_tail_without_reusing_a_draft() {
+        for rates in [vec![], vec![100]] {
+            let model = FakeStt(Box::new(|request, _| {
+                assert_eq!(request.kind, SttKind::Final);
+                assert!(request.preview_start.is_none() && request.draft.is_none());
+                let pcm = &request.audio.values;
+                assert_eq!(pcm.len(), 125);
+                assert_eq!((pcm[0], pcm[124]), (376., 500.));
+                let mut out = Transcript::new("tail".into());
+                out.words.push(crate::Word { text: "tail".into(), start: 0., end: 1.25 });
+                Ok(out)
+            }));
+            let engine = testing::engine_with(Some(model), None, |parts| {
+                parts.stt.as_mut().unwrap().0.sample_rates = rates;
+            });
+            let mut session =
+                engine.transcription(TranscribeOptions::new().timestamps().window_seconds(1.25)).sample_rate(100);
+            session.push(&(0..501).map(|i| i as f32).collect::<Vec<_>>());
+            for _ in 0..2 {
+                let result = session.preview_at(200).wait().unwrap();
+                assert!(result.preview);
+                assert!((result.words[0].start - 5.76).abs() < 1e-9);
+                assert!((result.words[0].end - 7.01).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]

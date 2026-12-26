@@ -320,7 +320,7 @@ impl Recognizer {
         observer: Option<Observer>,
     ) -> Pending<Transcript> {
         let info = Arc::clone(&self.info);
-        let speculative = matches!(kind, recognize::Pass::Preview { .. });
+        let speculative = kind.is_preview();
         self.worker.run(speculative, move |model, job| {
             let mut transcript = recognize::transcribe(model.as_mut(), &info, samples, &options, kind, draft, job)?;
             if let Some(observer) = observer {
