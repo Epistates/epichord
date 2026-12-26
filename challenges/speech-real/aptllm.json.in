@@ -1,0 +1,25 @@
+{
+  "title": "Speech edges on LibriSpeech test-clean",
+  "metric": "Mislabeled samples",
+  "direction": "min",
+  "solution": "src/audio/vad.rs",
+  "inputs": [
+    "challenges/speech-real/check.sh",
+    "challenges/speech-real/evaluate.rs"
+  ],
+  "evaluate": {
+    "command": [
+      "sh",
+      "check.sh"
+    ],
+    "cwd": "challenges/speech-real",
+    "datasets": [
+      {
+        "path": "challenges/speech-real/clean.bin",
+        "bytes": 1556208930,
+        "sha256": "a4aee79321528cbfbd1bc630c8c6777eb251ae1ddf0b0a8db335e8a847edeefe"
+      }
+    ]
+  },
+  "timeoutMs": 120000
+}
