@@ -1,0 +1,16 @@
+{
+  "title": "Find speech boundaries in noise",
+  "objective": "Minimize missed and extra samples on generated bursts with known boundaries, without padding. Keep chunk coverage and silence tests green.",
+  "metric": "Mislabeled samples",
+  "direction": "min",
+  "solution": "src/audio/vad.rs",
+  "inputs": [
+    "challenges/speech/check.sh",
+    "challenges/speech/evaluate.rs"
+  ],
+  "evaluate": [
+    "sh",
+    "challenges/speech/check.sh"
+  ],
+  "timeoutMs": 60000
+}
