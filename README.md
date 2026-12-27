@@ -19,7 +19,7 @@ The Rust engine also accepts your own speech backends on platforms with
 standard library threads. See [build options](#features) and the
 [speech parity audit](AUDIT.md).
 
-**[0.2.0 release](CHANGELOG.md)** · [Apple silicon setup](#building) ·
+**[0.2.1 release](CHANGELOG.md)** · [Apple silicon setup](#building) ·
 [Linux and Windows setup](#linux-and-windows-with-nvidia) · [CLI](#command-line)
 
 **[Try a first contribution](challenges/README.md)** — optimize English number spelling,
@@ -44,7 +44,7 @@ Add the [Rust library](https://crates.io/crates/epichord) to your project.
 
 ```toml
 [dependencies]
-epichord = "0.2.0" # Apple silicon default
+epichord = "0.2.1" # Apple silicon default
 ```
 
 ```rust
@@ -531,7 +531,7 @@ cargo build --locked --release -p epichord-cli --no-default-features --features 
 ```
 
 Keep the runtime on the loader path when running your application.
-Rust consumers can use `epichord = { version = "0.2.0", default-features = false, features = ["cuda"] }`.
+Rust consumers can use `epichord = { version = "0.2.1", default-features = false, features = ["cuda"] }`.
 The C and Python bindings accept the same features. CUDA builds require the
 CUDA execution provider to register when weights load. ONNX Runtime may
 still place individual operations on the CPU.
@@ -581,7 +581,7 @@ for both tasks, streaming and previews.
 
 ```toml
 [dependencies]
-epichord = { version = "0.2.0", default-features = false }
+epichord = { version = "0.2.1", default-features = false }
 ```
 
 ## Building
