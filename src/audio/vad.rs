@@ -143,7 +143,7 @@ fn collect_regions(
         }
         let refined = refine(run.clone());
         let run = if refined.len() >= min_speech { refined } else { run };
-        let padded = run.start.saturating_sub(padding)..(run.end + padding).min(len);
+        let padded = run.start.saturating_sub(padding)..run.end.saturating_add(padding).min(len);
         match regions.last_mut() {
             Some(last) if padded.start <= last.end => last.end = padded.end,
             _ => regions.push(padded),
@@ -163,7 +163,7 @@ fn collect_regions(
         while index < active.len() && active[index] {
             index += 1;
         }
-        let run = (begin * frame).min(len)..(index * frame).min(len);
+        let run = begin.saturating_mul(frame).min(len)..index.saturating_mul(frame).min(len);
         if let Some(last) = &mut pending
             && run.start - last.end < min_silence
         {
@@ -519,6 +519,22 @@ mod tests {
         assert_eq!(regions_from_frames(&frames, 10, 45, 100, &bridged), vec![10..45]);
         let padded = VadParams { padding_seconds: 0.05, ..params };
         assert_eq!(regions_from_frames(&frames, 10, 50, 100, &padded), vec![5..50]);
+    }
+
+    #[test]
+    fn extreme_padding_and_frame_lengths_clamp_to_the_clip() {
+        let mut params = VadParams {
+            padding_seconds: f64::MAX,
+            min_speech_seconds: 0.0,
+            min_silence_seconds: 0.0,
+            ..VadParams::default()
+        };
+        assert_eq!(regions_from_frames(&[false, true], 10, 20, 100, &params), vec![0..20]);
+
+        params.padding_seconds = 0.0;
+        let frame = usize::MAX / 2 + 1;
+        assert_eq!(regions_from_frames(&[true, true], frame, 20, 100, &params), vec![0..20]);
+        assert!(regions_from_frames(&[false, false, true], frame, 20, 100, &params).is_empty());
     }
 
     #[test]
