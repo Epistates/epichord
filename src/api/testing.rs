@@ -159,7 +159,7 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
         }
     }
 
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
     let mut cx = Context::from_waker(&waker);
     let deadline = Instant::now() + Duration::from_secs(10);

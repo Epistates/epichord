@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "epichord"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "half",
@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "epichord-c"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "epichord",
  "serde_json",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "epichord-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "epichord",

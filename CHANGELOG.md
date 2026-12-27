@@ -1,5 +1,21 @@
 # Release notes
 
+## 0.2.1
+
+This patch reduces temporary allocations during audio processing and live
+transcription. The public API and model setup are unchanged.
+
+- Resampling now pads only the clip edges and reuses mirrored filter phases.
+- Busy recognizers can reject previews before copying audio. Sliding previews
+  at supported sample rates copy only the active window and preserve absolute
+  word times.
+- Speech detection retains quiet word boundaries when padding is shorter than
+  one analysis frame. It collects regions in one pass and clamps extreme
+  padding and frame offsets to the clip length.
+- Contributors can run [four offline challenges](https://github.com/Epistates/epichord/tree/v0.2.1/challenges)
+  for number spelling, resampling, speech boundaries and continuous transcription
+  without downloading models.
+
 ## 0.2.0
 
 Epichord runs local speech recognition and synthesis from Rust, the CLI,
