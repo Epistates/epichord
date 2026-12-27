@@ -225,7 +225,7 @@ mod tests {
 
     /// The smallest possible executor: poll, park until woken, repeat.
     fn block_on<F: Future>(future: F) -> (F::Output, usize) {
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         let parker = Arc::new(Parker { thread: thread::current(), wakes: AtomicUsize::new(0) });
         let waker = Waker::from(Arc::clone(&parker));
         let mut cx = Context::from_waker(&waker);

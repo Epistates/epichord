@@ -389,7 +389,7 @@ mod tests {
         let (send, wakes) = mpsc::channel();
         let waker = Waker::from(Arc::new(Notify(send)));
         let mut cx = std::task::Context::from_waker(&waker);
-        assert!(Box::pin(stream.next_async()).as_mut().poll(&mut cx).is_pending());
+        assert!(std::pin::pin!(stream.next_async()).poll(&mut cx).is_pending());
         release.send(()).unwrap();
         assert_eq!(stream.next().unwrap().unwrap().values, [0.5]);
         assert!(wakes.try_recv().is_err());
