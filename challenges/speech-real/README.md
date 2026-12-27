@@ -12,7 +12,9 @@ Use a separate checkout for this experiment. The manifest is a template so
 ordinary checkouts can run `aptllm check --all` without the dataset. Enabling it
 adds a local challenge to that checkout, including to `--all` commands.
 
-From the repository root, use Python 3.9 or newer in a virtual environment.
+Use a Python 3.12 virtual environment for the pinned dependencies below.
+Newer interpreters may try to build NumPy 2.0.2 from source and fail.
+Run the commands from the repository root.
 Obtain [the pinned test-clean Parquet file](https://huggingface.co/datasets/gilkeyio/librispeech-alignments/blob/0daa1eb43dda38ee6ce752e785555380e5628f5c/data/test_clean-00000-of-00001.parquet)
 from the LibriSpeech alignments dataset. See [LibriSpeech](https://www.openslr.org/12/)
 for the source corpus and license. Keep audio outside Git. Allow at least 4 GB
@@ -32,7 +34,7 @@ sample marking word coverage. Word times round to the nearest sample.
 
 ## Compare offline
 
-Use [AptLLM CLI 0.5.0](https://github.com/aptllm/aptllm-cli/releases/tag/v0.5.0)
+Use [AptLLM CLI 0.8.0](https://github.com/aptllm/aptllm-cli/releases/tag/v0.8.0)
 with Node 24+, stable Rust with edition 2024 support and a POSIX shell. Keep
 `APTLLM_DATA_DIR` exported. Review both solutions and the evaluator before running.
 
